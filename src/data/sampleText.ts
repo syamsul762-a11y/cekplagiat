@@ -1,0 +1,7 @@
+export const SAMPLE_DOCUMENT_TEXT = `Kecerdasan buatan telah mengubah cara institusi pendidikan tinggi merancang kurikulum dan mengevaluasi hasil belajar mahasiswa. Dalam konteks penelitian ilmiah, integritas akademik merupakan fondasi utama yang menjaga kredibilitas setiap publikasi.
+
+Selain itu, penting untuk dicatat bahwa transformasi digital di sektor pendidikan juga menghadirkan tantangan baru dalam verifikasi informasi. Di era digital saat ini, model bahasa besar mampu menghasilkan teks yang tampak koheren dan terstruktur dengan baik dalam hitungan detik. Oleh karena itu, diperlukan pendekatan komprehensif untuk menyeimbangkan efisiensi proses belajar mengajar dengan keaslian pemikiran kritis.
+
+Kalau melihat pengalaman di kelas semester lalu, sejujurnya saya sempat kaget waktu membaca draf esai mahasiswa yang terlalu rapi bahasanya. Biasanya tulisan mereka agak berantakan di bagian transisi, kadang melompat dari satu ide ke ide lain tanpa aba-aba, tapi justru di situ kelihatan proses berpikir aslinya. Waktu saya tanya langsung saat diskusi, mahasiswa yang menulis sendiri bisa menjelaskan kenapa mereka memilih contoh kasus tertentu.
+
+Secara keseluruhan, dapat disimpulkan bahwa evaluasi kualitas penulisan di masa depan tidak dapat dipisahkan dari perangkat audit linguistik yang transparan. Dengan kata lain, teknologi deteksi kemiripan memainkan peran penting dalam menjaga standar orisinalitas karya tulis ilmiah.`;
