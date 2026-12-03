@@ -17,6 +17,23 @@ export interface PlagiarismSource {
   sourceType: SourceCategory;
 }
 
+export interface AiSourceCandidate {
+  id: string;
+  name: string;
+  vendor: string;
+  confidence: number;
+  matchedSignals: string[];
+}
+
+export interface AiSourceAttribution {
+  isAiDetected: boolean;
+  primaryEstimate: string;
+  vendor: string;
+  confidence: number;
+  summary: string;
+  candidates: AiSourceCandidate[];
+}
+
 export interface SentenceAnalysis {
   id: string;
   index: number;
@@ -31,6 +48,7 @@ export interface SentenceAnalysis {
   matchedUrl?: string;
   matchedTitle?: string;
   matchedSnippet?: string;
+  suspectedAiModel?: string;
   reason: string;
 }
 
@@ -54,6 +72,7 @@ export interface AnalysisResult {
   verdict: string;
   summary: string;
   metrics: LinguisticMetrics;
+  aiSourceAttribution: AiSourceAttribution;
   sentences: SentenceAnalysis[];
   sources: PlagiarismSource[];
   providerInfo: {

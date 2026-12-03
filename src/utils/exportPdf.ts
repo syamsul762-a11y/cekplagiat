@@ -14,6 +14,9 @@ export function formatSummaryForClipboard(result: AnalysisResult): string {
     '',
     `Skor Plagiarisme: ${result.plagiarismScore}% (Orisinalitas: ${result.originalityScore}%)`,
     `Skor Deteksi AI: ${result.aiScore}% (Manusia: ${result.humanScore}%)`,
+    result.aiSourceAttribution?.isAiDetected
+      ? `Perkiraan Sumber AI: ${result.aiSourceAttribution.primaryEstimate} (${result.aiSourceAttribution.vendor} · ${result.aiSourceAttribution.confidence}%)`
+      : 'Perkiraan Sumber AI: Tidak terdeteksi generator AI dominan',
     '',
     'Metrik Linguistik:',
     `- Jumlah Kata: ${result.metrics.wordCount}`,
@@ -141,7 +144,33 @@ export function exportAnalysisToPdf(result: AnalysisResult, fileNameLabel?: stri
     doc.text(line, margin, cursorY);
     cursorY += 5;
   }
-  cursorY += 5;
+  cursorY += 4;
+
+  // AI Source Attribution
+  if (result.aiSourceAttribution) {
+    ensureSpace(22);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Perkiraan Sumber AI', margin, cursorY);
+    cursorY += 5.5;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(51, 65, 85);
+    const aiAttributionTitle = result.aiSourceAttribution.isAiDetected
+      ? `Indikasi Utama: ${result.aiSourceAttribution.primaryEstimate} (${result.aiSourceAttribution.vendor} · Kecocokan ${result.aiSourceAttribution.confidence}%)`
+      : 'Indikasi Utama: Tidak terdeteksi generator AI dominan (Tulisan Manusia)';
+    const aiTitleLines = doc.splitTextToSize(aiAttributionTitle, maxWidth) as string[];
+    doc.text(aiTitleLines, margin, cursorY);
+    cursorY += aiTitleLines.length * 4.5 + 1;
+
+    const aiSummaryLines = doc.splitTextToSize(result.aiSourceAttribution.summary, maxWidth) as string[];
+    doc.setFontSize(8.8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(aiSummaryLines, margin, cursorY);
+    cursorY += aiSummaryLines.length * 4.2 + 5;
+  }
 
   // Sources
   ensureSpace(20);

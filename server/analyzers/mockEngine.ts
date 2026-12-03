@@ -1,4 +1,6 @@
 import type {
+  AiSourceAttribution,
+  AiSourceCandidate,
   AnalysisResult,
   LinguisticMetrics,
   PlagiarismSource,
@@ -223,6 +225,216 @@ const HUMAN_VOICE_MARKERS = [
   'back when',
   'in my experience',
 ];
+
+interface AiModelProfile {
+  id: string;
+  name: string;
+  vendor: string;
+  markers: string[];
+}
+
+const AI_MODEL_PROFILES: AiModelProfile[] = [
+  {
+    id: 'chatgpt',
+    name: 'ChatGPT (Keluarga GPT)',
+    vendor: 'OpenAI',
+    markers: [
+      'selain itu',
+      'oleh karena itu',
+      'penting untuk dicatat',
+      'secara keseluruhan',
+      'dapat disimpulkan bahwa',
+      'di era digital',
+      'dengan kata lain',
+      'furthermore',
+      'moreover',
+      'in conclusion',
+      'it is important to note',
+      'delve into',
+      'tapestry of',
+      'pivotal role',
+    ],
+  },
+  {
+    id: 'gemini',
+    name: 'Gemini',
+    vendor: 'Google',
+    markers: [
+      'di sisi lain',
+      'dalam konteks ini',
+      'memiliki potensi besar',
+      'memberikan dampak yang signifikan',
+      'memainkan peran penting',
+      'pendekatan komprehensif',
+      'berbagai faktor',
+      'secara efektif',
+      'in addition',
+      'plays a crucial role',
+      'comprehensive approach',
+      'significantly impacts',
+    ],
+  },
+  {
+    id: 'claude',
+    name: 'Claude',
+    vendor: 'Anthropic',
+    markers: [
+      'perlu dipahami bahwa',
+      'tidak dapat dipungkiri',
+      'pada akhirnya',
+      'namun demikian',
+      'meskipun demikian',
+      'pada dasarnya',
+      'dalam praktiknya',
+      'on the other hand',
+      'multifaceted',
+      'worth noting',
+      'nuanced',
+    ],
+  },
+  {
+    id: 'open-weight',
+    name: 'Llama / DeepSeek (Open-Weight)',
+    vendor: 'Meta / Open-Source',
+    markers: [
+      'dalam dunia yang semakin',
+      'perkembangan teknologi informasi',
+      'dapat dilihat bahwa',
+      'hal ini menunjukkan bahwa',
+      'sebagai tambahan',
+      'therefore it is clear',
+      'as a result of this',
+    ],
+  },
+];
+
+function computeAiSourceAttribution(
+  cleanText: string,
+  sentences: SentenceAnalysis[],
+  metrics: LinguisticMetrics,
+  aiScore: number
+): AiSourceAttribution {
+  const lowerText = cleanText.toLowerCase();
+  const hasStructuredLists = /(^|\n)\s*(\d+\.|[-•*])\s+/m.test(cleanText) || /:\s*\n/.test(cleanText);
+  const hasColonLeadIns = (cleanText.match(/:\s+/g) ?? []).length >= 2;
+  const hasFormalConclusion = /(secara keseluruhan|dapat disimpulkan|pada akhirnya|in conclusion|overall,)/i.test(cleanText);
+
+  if (aiScore < 25) {
+    return {
+      isAiDetected: false,
+      primaryEstimate: 'Tidak Terdeteksi Sumber AI Dominan',
+      vendor: 'Penulis Manusia',
+      confidence: 0,
+      summary:
+        'Struktur tulisan menunjukkan variasi ritme alami (burstiness memadai) dan gaya bahasa personal sehingga tidak mengarah pada generator AI tertentu.',
+      candidates: [],
+    };
+  }
+
+  const scoredCandidates = AI_MODEL_PROFILES.map((profile) => {
+    let rawScore = 16;
+    const matchedMarkers: string[] = [];
+
+    for (const marker of profile.markers) {
+      if (lowerText.includes(marker)) {
+        rawScore += 16;
+        if (matchedMarkers.length < 2) {
+          matchedMarkers.push(`"${marker}"`);
+        }
+      }
+    }
+
+    const signals: string[] = [];
+    if (matchedMarkers.length > 0) {
+      signals.push(`Penanda diksi & transisi khas (${matchedMarkers.join(', ')})`);
+    }
+
+    if (profile.id === 'chatgpt') {
+      if (hasFormalConclusion) {
+        rawScore += 14;
+        signals.push('Pola penutup rangkuman simetris');
+      }
+      if (metrics.avgSentenceLength >= 15 && metrics.avgSentenceLength <= 25 && metrics.burstinessIndex < 45) {
+        rawScore += 12;
+        signals.push(`Ritme kalimat seragam (${metrics.avgSentenceLength} kata/kalimat)`);
+      }
+    } else if (profile.id === 'gemini') {
+      if (hasStructuredLists || hasColonLeadIns) {
+        rawScore += 16;
+        signals.push('Struktur eksplanatif dengan pemetaan poin/titik dua');
+      }
+      if (metrics.lexicalDiversity >= 50 && metrics.lexicalDiversity <= 82) {
+        rawScore += 10;
+        signals.push(`Keseimbangan kosakata informatif (${metrics.lexicalDiversity}%)`);
+      }
+    } else if (profile.id === 'claude') {
+      if (metrics.avgSentenceLength >= 19) {
+        rawScore += 14;
+        signals.push(`Klausa analitis panjang (rata-rata ${metrics.avgSentenceLength} kata)`);
+      }
+      if (metrics.lexicalDiversity >= 65) {
+        rawScore += 12;
+        signals.push(`Keragaman leksikal tinggi (${metrics.lexicalDiversity}%)`);
+      }
+    } else if (profile.id === 'open-weight') {
+      if (metrics.repetitionRate >= 6) {
+        rawScore += 16;
+        signals.push(`Pengulangan pola frasa terdeteksi (${metrics.repetitionRate}%)`);
+      }
+      if (metrics.burstinessIndex < 32) {
+        rawScore += 10;
+        signals.push(`Variabilitas panjang kalimat rendah (${metrics.burstinessIndex}/100)`);
+      }
+    }
+
+    if (signals.length === 0) {
+      signals.push(`Kesesuaian profil perplexity (${metrics.perplexityEstimate}) terhadap gaya ${profile.vendor}`);
+    }
+
+    // Variasi halus deterministik agar distribusi skor tidak identik
+    const hashBias = stableHash(`${profile.id}:${cleanText.slice(0, 120)}`) % 7;
+    return {
+      profile,
+      rawScore: rawScore + hashBias,
+      signals: signals.slice(0, 3),
+    };
+  });
+
+  const totalRaw = Math.max(
+    1,
+    scoredCandidates.reduce((sum, item) => sum + item.rawScore, 0)
+  );
+
+  const candidates: AiSourceCandidate[] = scoredCandidates
+    .map((item) => ({
+      id: item.profile.id,
+      name: item.profile.name,
+      vendor: item.profile.vendor,
+      confidence: Math.max(5, Math.round((item.rawScore / totalRaw) * 100)),
+      matchedSignals: item.signals,
+    }))
+    .sort((a, b) => b.confidence - a.confidence);
+
+  // Pastikan jumlah persentase tepat 100%
+  const sumConfidence = candidates.reduce((sum, c) => sum + c.confidence, 0);
+  if (candidates.length > 0 && sumConfidence !== 100) {
+    candidates[0].confidence = Math.max(1, candidates[0].confidence + (100 - sumConfidence));
+  }
+
+  const top = candidates[0];
+  const aiSentenceCount = sentences.filter(
+    (s) => s.classification === 'ai' || s.classification === 'both'
+  ).length;
+
+  return {
+    isAiDetected: true,
+    primaryEstimate: top.name,
+    vendor: top.vendor,
+    confidence: top.confidence,
+    summary: `Dari ${aiSentenceCount} kalimat berpola AI (skor AI ${aiScore}%), gaya retorika, transisi antarkalimat, dan profil perplexity paling mendekati keluarga ${top.name} (${top.vendor}).`,
+    candidates,
+  };
+}
 
 function tokenizeWords(text: string): string[] {
   return text
@@ -638,6 +850,39 @@ export function runMockAnalysisEngine(
 
   const summary = `Dari ${analyzedSentences.length} kalimat (${metrics.wordCount} kata) yang dipindai, ditemukan ${flaggedPlagCount} kalimat dengan indikasi kemiripan sumber eksternal dan ${flaggedAiCount} kalimat berpola sintaksis AI. Nilai burstiness dokumen berada di ${metrics.burstinessIndex}/100 dengan keragaman leksikal ${metrics.lexicalDiversity}%.`;
 
+  const aiSourceAttribution = computeAiSourceAttribution(
+    cleanText,
+    analyzedSentences,
+    metrics,
+    aiScore
+  );
+
+  if (aiSourceAttribution.isAiDetected) {
+    for (const sentence of analyzedSentences) {
+      if (sentence.classification === 'ai' || sentence.classification === 'both') {
+        const lowerSentence = sentence.text.toLowerCase();
+        let bestSentenceModel = aiSourceAttribution.primaryEstimate;
+        let bestHits = 0;
+
+        for (const profile of AI_MODEL_PROFILES) {
+          let hits = 0;
+          for (const marker of profile.markers) {
+            if (lowerSentence.includes(marker)) hits += 1;
+          }
+          if (hits > bestHits) {
+            bestHits = hits;
+            bestSentenceModel = `${profile.name} (${profile.vendor})`;
+          }
+        }
+
+        if (bestHits === 0) {
+          bestSentenceModel = `${aiSourceAttribution.primaryEstimate} (${aiSourceAttribution.vendor})`;
+        }
+        sentence.suspectedAiModel = bestSentenceModel;
+      }
+    }
+  }
+
   return {
     analyzedAt: new Date().toISOString(),
     plagiarismScore,
@@ -647,6 +892,7 @@ export function runMockAnalysisEngine(
     verdict,
     summary,
     metrics,
+    aiSourceAttribution,
     sentences: analyzedSentences,
     sources,
     providerInfo: {

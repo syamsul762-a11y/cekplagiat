@@ -4,6 +4,7 @@ import {
   BookOpen,
   Check,
   Copy,
+  Cpu,
   Download,
   ExternalLink,
   FileSearch,
@@ -294,8 +295,93 @@ export function AnalysisDashboard({
           secondaryLabel="Tulisan Manusia"
           secondaryValue={result.humanScore}
           variant="ai"
+          footnote={
+            result.aiSourceAttribution?.isAiDetected
+              ? `Perkiraan: ${result.aiSourceAttribution.primaryEstimate}`
+              : 'Gaya penulisan alami manusia'
+          }
         />
       </div>
+
+      {/* Perkiraan Sumber AI */}
+      {result.aiSourceAttribution && (
+        <div className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+            <div className="flex items-center gap-2">
+              <Cpu className="h-4 w-4 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+              <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                Perkiraan Sumber AI
+              </h3>
+            </div>
+            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span className="font-medium text-slate-700 dark:text-slate-200">
+                {result.aiSourceAttribution.primaryEstimate}
+              </span>
+              {result.aiSourceAttribution.isAiDetected && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono font-semibold text-indigo-700 tabular-nums dark:text-indigo-400">
+                    Kecocokan {result.aiSourceAttribution.confidence}%
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-4 px-5 py-4">
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              {result.aiSourceAttribution.summary}
+            </p>
+
+            {result.aiSourceAttribution.isAiDetected &&
+              result.aiSourceAttribution.candidates.length > 0 && (
+                <div className="divide-y divide-slate-100 border-t border-slate-100 dark:divide-slate-800 dark:border-slate-800">
+                  {result.aiSourceAttribution.candidates.map((candidate, idx) => (
+                    <div key={candidate.id} className="py-3 first:pt-3 last:pb-0">
+                      <div className="flex items-center justify-between gap-3 text-xs">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            className={`font-semibold ${
+                              idx === 0
+                                ? 'text-slate-900 dark:text-slate-100'
+                                : 'text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            {candidate.name}
+                          </span>
+                          <span aria-hidden="true" className="text-slate-400">
+                            ·
+                          </span>
+                          <span className="text-slate-500 dark:text-slate-400">
+                            {candidate.vendor}
+                          </span>
+                        </div>
+                        <span className="font-mono font-semibold text-indigo-700 tabular-nums dark:text-indigo-400">
+                          {candidate.confidence}%
+                        </span>
+                      </div>
+
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${
+                            idx === 0
+                              ? 'bg-indigo-600 dark:bg-indigo-400'
+                              : 'bg-slate-400 dark:bg-slate-600'
+                          }`}
+                          style={{ width: `${candidate.confidence}%` }}
+                        />
+                      </div>
+
+                      <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                        {candidate.matchedSignals.join(' · ')}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+          </div>
+        </div>
+      )}
 
       {/* Strip Metrik Linguistik */}
       <div className="grid grid-cols-2 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white sm:grid-cols-4 sm:divide-x sm:divide-y-0 dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
@@ -463,6 +549,12 @@ export function AnalysisDashboard({
                 <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-300">
                   {activeSentence.reason}
                 </p>
+                {activeSentence.suspectedAiModel && (
+                  <p className="text-xs text-indigo-700 dark:text-indigo-300">
+                    Perkiraan gaya model AI:{' '}
+                    <span className="font-semibold">{activeSentence.suspectedAiModel}</span>
+                  </p>
+                )}
               </div>
 
               <button

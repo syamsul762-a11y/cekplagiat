@@ -11,6 +11,43 @@ const MIN_TEXT_LENGTH = 20;
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 
 const ALLOWED_EXTENSIONS = new Set(['.txt', '.docx', '.pdf']);
+const ALLOWED_MIME_TYPES = new Set([
+  'text/plain',
+  'application/pdf',
+  'application/x-pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/octet-stream',
+]);
+
+function decodeOriginalFilename(rawName: string): string {
+  try {
+    return Buffer.from(rawName, 'latin1').toString('utf8');
+  } catch {
+    return rawName;
+  }
+}
+
+function resolveFileFormat(file: Express.Multer.File): '.txt' | '.docx' | '.pdf' | '.doc' | null {
+  const decodedName = decodeOriginalFilename(file.originalname);
+  const ext = path.extname(decodedName).toLowerCase();
+
+  if (ext === '.txt' || ext === '.docx' || ext === '.pdf') {
+    return ext;
+  }
+  if (ext === '.doc') {
+    return '.doc';
+  }
+
+  const mime = (file.mimetype || '').toLowerCase();
+  if (mime === 'text/plain') return '.txt';
+  if (mime === 'application/pdf' || mime === 'application/x-pdf') return '.pdf';
+  if (mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
+    return '.docx';
+  }
+  if (mime === 'application/msword') return '.doc';
+
+  return null;
+}
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -19,10 +56,17 @@ const upload = multer({
     files: 1,
   },
   fileFilter: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
-    if (!ALLOWED_EXTENSIONS.has(ext)) {
-      cb(new Error('Format file tidak didukung. Gunakan .txt, .docx, atau .pdf.'));
+    const format = resolveFileFormat(file);
+    if (format === '.doc') {
+      cb(new Error('Format .doc lama tidak didukung. Simpan ulang dokumen sebagai .docx, .pdf, atau .txt.'));
       return;
+    }
+    if (!format || !ALLOWED_EXTENSIONS.has(format)) {
+      const mime = (file.mimetype || '').toLowerCase();
+      if (!ALLOWED_MIME_TYPES.has(mime)) {
+        cb(new Error('Format file tidak didukung. Gunakan file .txt, .docx, atau .pdf.'));
+        return;
+      }
     }
     cb(null, true);
   },
@@ -65,8 +109,6 @@ analyzeRouter.post('/analyze', async (req: Request, res: Response) => {
     }
 
     const sensitivity = body.sensitivity === 'strict' ? 'strict' : 'standard';
-
-    // Simulasi jeda pemrosesan singkat agar transisi UX & skeleton loader terasa natural
     const result = await analyzeDocumentText(sanitizedText, sensitivity);
     res.json(result);
   } catch {
@@ -94,20 +136,27 @@ analyzeRouter.post('/extract', (req: Request, res: Response) => {
       return;
     }
 
+    const originalName = path.basename(decodeOriginalFilename(req.file.originalname));
+    const format = resolveFileFormat(req.file);
+
     try {
-      const ext = path.extname(req.file.originalname).toLowerCase();
       let extracted = '';
 
-      if (ext === '.txt') {
-        extracted = req.file.buffer.toString('utf-8');
-      } else if (ext === '.docx') {
+      if (format === '.txt') {
+        extracted = req.file.buffer.toString('utf-8').replace(/^\uFEFF/, '');
+      } else if (format === '.docx') {
         const result = await mammoth.extractRawText({ buffer: req.file.buffer });
         extracted = result.value ?? '';
-      } else if (ext === '.pdf') {
+      } else if (format === '.pdf') {
         const result = await extractPdfText(new Uint8Array(req.file.buffer), {
           mergePages: true,
         });
         extracted = typeof result.text === 'string' ? result.text : '';
+      } else if (format === '.doc') {
+        res.status(400).json({
+          error: 'Format .doc lama tidak didukung. Simpan ulang sebagai .docx, .pdf, atau .txt.',
+        });
+        return;
       } else {
         res.status(400).json({
           error: 'Format file tidak didukung. Gunakan .txt, .docx, atau .pdf.',
@@ -124,14 +173,17 @@ analyzeRouter.post('/extract', (req: Request, res: Response) => {
 
       if (!cleaned) {
         res.status(422).json({
-          error: 'Tidak ada teks yang dapat diekstrak dari dokumen ini (kemungkinan PDF berbasis gambar/scan).',
+          error:
+            format === '.pdf'
+              ? 'Tidak ada teks yang dapat diekstrak dari PDF ini (kemungkinan PDF hasil pindaian/gambar).'
+              : 'Dokumen kosong atau tidak memiliki teks yang dapat dibaca.',
         });
         return;
       }
 
       const wordCount = cleaned.split(/\s+/).filter(Boolean).length;
       res.json({
-        fileName: path.basename(req.file.originalname),
+        fileName: originalName,
         text: cleaned,
         wordCount,
       });

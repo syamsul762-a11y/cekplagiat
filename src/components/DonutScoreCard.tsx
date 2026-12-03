@@ -6,6 +6,7 @@ interface DonutScoreCardProps {
   secondaryLabel: string;
   secondaryValue: number;
   variant: 'plagiarism' | 'ai';
+  footnote?: string;
 }
 
 export function DonutScoreCard({
@@ -14,6 +15,7 @@ export function DonutScoreCard({
   secondaryLabel,
   secondaryValue,
   variant,
+  footnote,
 }: DonutScoreCardProps) {
   const clamped = Math.max(0, Math.min(100, Math.round(percentage)));
   const radius = 36;
@@ -111,6 +113,11 @@ export function DonutScoreCard({
         <p className="font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
           {secondaryLabel}: <span className="font-medium text-slate-700 dark:text-slate-300">{secondaryValue}%</span>
         </p>
+        {footnote && (
+          <p className="truncate text-xs text-slate-600 dark:text-slate-300" title={footnote}>
+            {footnote}
+          </p>
+        )}
       </div>
     </div>
   );
