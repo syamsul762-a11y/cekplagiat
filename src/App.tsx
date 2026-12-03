@@ -61,9 +61,19 @@ export default function App() {
         body: JSON.stringify({ text: targetText, sensitivity: mode }),
       });
 
-      const payload = (await response.json()) as AnalysisResult & { error?: string };
-      if (!response.ok) {
-        setError(payload.error ?? 'Gagal menganalisis dokumen.');
+      const rawText = await response.text();
+      let payload: (AnalysisResult & { error?: string }) | null = null;
+      try {
+        payload = JSON.parse(rawText) as AnalysisResult & { error?: string };
+      } catch {
+        payload = null;
+      }
+
+      if (!response.ok || !payload || !Array.isArray(payload.sentences)) {
+        setError(
+          payload?.error ??
+            `Gagal menganalisis dokumen (status ${response.status}). Silakan coba lagi.`
+        );
         return;
       }
 

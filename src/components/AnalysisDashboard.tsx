@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
@@ -56,6 +56,7 @@ export function AnalysisDashboard({
   const [filter, setFilter] = useState<HighlightFilter>('all');
   const [selectedSentence, setSelectedSentence] = useState<SentenceAnalysis | null>(null);
   const [copied, setCopied] = useState(false);
+  const highlightSectionRef = useRef<HTMLDivElement | null>(null);
 
   async function handleCopySummary() {
     if (!result) return;
@@ -221,8 +222,10 @@ export function AnalysisDashboard({
 
   // 4. Populated State
   const activeSentence =
-    selectedSentence && result.sentences.some((s) => s.id === selectedSentence.id)
-      ? selectedSentence
+    selectedSentence
+      ? (result.sentences.find(
+          (s) => s.id === selectedSentence.id && s.text === selectedSentence.text
+        ) ?? null)
       : null;
 
   return (
@@ -412,7 +415,10 @@ export function AnalysisDashboard({
       </div>
 
       {/* Highlight Teks Interaktif */}
-      <div className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+      <div
+        ref={highlightSectionRef}
+        className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+      >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div>
             <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -662,6 +668,10 @@ export function AnalysisDashboard({
                         if (match) {
                           setFilter('all');
                           setSelectedSentence(match);
+                          highlightSectionRef.current?.scrollIntoView({
+                            behavior: 'smooth',
+                            block: 'nearest',
+                          });
                         }
                       }}
                       className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"

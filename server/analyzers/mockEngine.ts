@@ -8,6 +8,7 @@ import type {
   SentenceClassification,
   SourceCategory,
 } from '../../src/types/analysis.ts';
+import type { LiveReferenceDocument } from './liveCorpusSearch.ts';
 
 interface ReferenceCorpusEntry {
   id: string;
@@ -448,9 +449,9 @@ function splitIntoSentences(text: string): string[] {
   const normalized = text.replace(/\r\n/g, '\n').trim();
   if (!normalized) return [];
 
-  // Pisahkan berdasarkan tanda baca akhir kalimat atau baris baru ganda
+  // Pisahkan berdasarkan tanda baca akhir kalimat atau jeda baris (umum pada PDF/DOCX)
   const rawSegments = normalized
-    .split(/(?<=[.!?])\s+|\n{2,}/)
+    .split(/(?<=[.!?])\s+|\n+/)
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
 
@@ -588,10 +589,130 @@ function matchCorpusSource(
   };
 }
 
+const MATCH_STOPWORDS = new Set([
+  'yang', 'dan', 'di', 'ke', 'dari', 'pada', 'dalam', 'untuk', 'dengan', 'adalah',
+  'ini', 'itu', 'atau', 'juga', 'oleh', 'sebagai', 'bahwa', 'tersebut', 'akan',
+  'dapat', 'bisa', 'telah', 'sudah', 'karena', 'sehingga', 'namun', 'tetapi',
+  'tidak', 'bukan', 'ada', 'secara', 'lebih', 'sangat', 'bagi', 'antara', 'saat',
+  'the', 'and', 'of', 'to', 'in', 'a', 'is', 'that', 'for', 'it', 'as', 'was',
+  'with', 'be', 'by', 'on', 'not', 'are', 'this', 'from', 'or', 'an', 'which',
+]);
+
+interface PreparedLiveDoc {
+  doc: LiveReferenceDocument;
+  words: string[];
+  wordSet: Set<string>;
+  trigrams: Set<string>;
+  fourgrams: Set<string>;
+}
+
+function prepareLiveDocs(liveDocs: LiveReferenceDocument[]): PreparedLiveDoc[] {
+  return liveDocs.map((doc) => {
+    const words = tokenizeWords(doc.content);
+    const wordSet = new Set(words.filter((w) => w.length >= 3 && !MATCH_STOPWORDS.has(w)));
+    const trigrams = new Set<string>();
+    const fourgrams = new Set<string>();
+
+    for (let i = 0; i <= words.length - 3; i++) {
+      trigrams.add(`${words[i]} ${words[i + 1]} ${words[i + 2]}`);
+      if (i <= words.length - 4) {
+        fourgrams.add(`${words[i]} ${words[i + 1]} ${words[i + 2]} ${words[i + 3]}`);
+      }
+    }
+
+    return { doc, words, wordSet, trigrams, fourgrams };
+  });
+}
+
+function matchLiveDocumentSource(
+  sentenceWords: string[],
+  preparedDocs: PreparedLiveDoc[]
+): { entry: ReferenceCorpusEntry; score: number; snippetNote: string } | null {
+  if (preparedDocs.length === 0 || sentenceWords.length < 5) return null;
+
+  const contentWords = sentenceWords.filter(
+    (w) => w.length >= 3 && !MATCH_STOPWORDS.has(w)
+  );
+  if (contentWords.length < 3) return null;
+
+  let bestDoc: PreparedLiveDoc | null = null;
+  let bestScore = 0;
+  let bestMatchedPhrase: string | null = null;
+  let bestOverlapCount = 0;
+
+  for (const item of preparedDocs) {
+    let fourGramHits = 0;
+    let triGramHits = 0;
+    let firstPhrase: string | null = null;
+
+    for (let i = 0; i <= sentenceWords.length - 3; i++) {
+      if (i <= sentenceWords.length - 4) {
+        const quad = `${sentenceWords[i]} ${sentenceWords[i + 1]} ${sentenceWords[i + 2]} ${sentenceWords[i + 3]}`;
+        if (item.fourgrams.has(quad)) {
+          fourGramHits += 1;
+          if (!firstPhrase) firstPhrase = quad;
+        }
+      }
+      const tri = `${sentenceWords[i]} ${sentenceWords[i + 1]} ${sentenceWords[i + 2]}`;
+      if (item.trigrams.has(tri)) {
+        triGramHits += 1;
+        if (!firstPhrase) firstPhrase = tri;
+      }
+    }
+
+    let overlapCount = 0;
+    const uniqueContent = new Set(contentWords);
+    for (const cw of uniqueContent) {
+      if (item.wordSet.has(cw)) {
+        overlapCount += 1;
+      }
+    }
+    const containmentRatio = overlapCount / Math.max(1, uniqueContent.size);
+
+    // Hitung skor kemiripan gabungan (n-gram berurutan + tumpang tindih kata bermakna)
+    let score = 0;
+    if (fourGramHits >= 1) {
+      score = Math.min(97, 58 + fourGramHits * 14 + Math.round(containmentRatio * 24));
+    } else if (triGramHits >= 2) {
+      score = Math.min(92, 46 + triGramHits * 10 + Math.round(containmentRatio * 24));
+    } else if (triGramHits === 1 && overlapCount >= 3 && containmentRatio >= 0.35) {
+      score = Math.min(82, 36 + Math.round(containmentRatio * 40));
+    } else if (overlapCount >= 4 && containmentRatio >= 0.48) {
+      score = Math.min(78, Math.round(containmentRatio * 74));
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestDoc = item;
+      bestMatchedPhrase = firstPhrase;
+      bestOverlapCount = overlapCount;
+    }
+  }
+
+  if (!bestDoc || bestScore < 36) return null;
+
+  const entry: ReferenceCorpusEntry = {
+    id: bestDoc.doc.id,
+    title: bestDoc.doc.title,
+    url: bestDoc.doc.url,
+    domain: bestDoc.doc.domain,
+    sourceType: bestDoc.doc.sourceType,
+    keywords: [],
+    canonicalPhrases: [],
+  };
+
+  const snippetNote = bestMatchedPhrase
+    ? `Kecocokan urutan frasa "${bestMatchedPhrase}" ditemukan pada sumber "${bestDoc.doc.title}".`
+    : `Kemiripan ${bestScore}% (${bestOverlapCount} kata kunci cocok) dengan konten pada "${bestDoc.doc.title}".`;
+
+  return { entry, score: bestScore, snippetNote };
+}
+
 export function runMockAnalysisEngine(
   rawText: string,
   sensitivity: 'standard' | 'strict' = 'standard',
-  externalAiOverride?: number
+  externalAiOverride?: number,
+  liveDocs: LiveReferenceDocument[] = []
 ): AnalysisResult {
   const cleanText = rawText.trim();
   const sentences = splitIntoSentences(cleanText);
@@ -599,6 +720,7 @@ export function runMockAnalysisEngine(
   const metrics = computeSentenceMetrics(sentences, allWords);
   metrics.characterCount = cleanText.length;
 
+  const preparedLiveDocs = prepareLiveDocs(liveDocs);
   const sensitivityBoost = sensitivity === 'strict' ? 8 : 0;
 
   // Hitung frekuensi trigram global untuk mendeteksi pengulangan internal (copy-paste berulang)
@@ -686,13 +808,19 @@ export function runMockAnalysisEngine(
       Math.min(95, Math.round(metrics.burstinessIndex * 0.7 + Math.min(30, localDiff * 2)))
     );
 
-    // 2. Analisis Plagiarisme (pencocokan korpus + deteksi sitasi/duplikasi internal)
+    // 2. Analisis Plagiarisme (pencocokan live web/jurnal + korpus referensi + duplikasi internal)
+    const liveMatch = matchLiveDocumentSource(words, preparedLiveDocs);
     const corpusMatch = matchCorpusSource(lower, words);
+
     let plagiarismScore = 0;
     let matchedEntry: ReferenceCorpusEntry | undefined;
     let matchedSnippet: string | undefined;
 
-    if (corpusMatch && wordCount >= 6) {
+    if (liveMatch && (!corpusMatch || liveMatch.score >= corpusMatch.score)) {
+      plagiarismScore = Math.min(97, liveMatch.score + (sensitivity === 'strict' ? 6 : 0));
+      matchedEntry = liveMatch.entry;
+      matchedSnippet = liveMatch.snippetNote;
+    } else if (corpusMatch && wordCount >= 5) {
       plagiarismScore = Math.min(96, corpusMatch.score + (sensitivity === 'strict' ? 6 : 0));
       matchedEntry = corpusMatch.entry;
       matchedSnippet = corpusMatch.matchedPhrase
@@ -708,16 +836,13 @@ export function runMockAnalysisEngine(
         }
       }
       if (repeatedTriCount >= 3 && wordCount >= 8) {
-        const fallbackEntry =
-          REFERENCE_CORPUS[stableHash(sentence) % REFERENCE_CORPUS.length];
         plagiarismScore = Math.min(78, 38 + repeatedTriCount * 9);
-        matchedEntry = fallbackEntry;
         matchedSnippet =
-          'Terdeteksi pengulangan struktur frasa identik yang berindikasi salin-tempel tanpa parafrasa.';
+          'Terdeteksi pengulangan struktur frasa identik berulang di dalam dokumen tanpa parafrasa.';
       }
     }
 
-    if (matchedEntry && plagiarismScore >= 42) {
+    if (matchedEntry && plagiarismScore >= 36) {
       const existing = sourceMatchesMap.get(matchedEntry.id);
       if (existing) {
         existing.matchedWords += Math.max(4, Math.round(wordCount * (plagiarismScore / 100)));
@@ -734,7 +859,7 @@ export function runMockAnalysisEngine(
     }
 
     // 3. Klasifikasi final kalimat
-    const plagiarismThreshold = sensitivity === 'strict' ? 40 : 48;
+    const plagiarismThreshold = sensitivity === 'strict' ? 35 : 40;
     const aiThreshold = sensitivity === 'strict' ? 56 : 62;
 
     const isPlagiarized = plagiarismScore >= plagiarismThreshold;
