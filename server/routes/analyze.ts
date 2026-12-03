@@ -1,10 +1,14 @@
 import { Router, type Request, type Response } from 'express';
+import JSZip from 'jszip';
 import mammoth from 'mammoth';
 import multer from 'multer';
 import path from 'node:path';
-import { extractText as extractPdfText } from 'unpdf';
+import { definePDFJSModule, extractText as extractPdfText } from 'unpdf';
 import type { AnalyzeRequestPayload } from '../../src/types/analysis.ts';
 import { analyzeDocumentText } from '../analyzers/index.ts';
+
+// Gunakan build legacy pdfjs-dist penuh di Node (termasuk CMaps & standard_fonts)
+definePDFJSModule(() => import('pdfjs-dist/legacy/build/pdf.mjs'));
 
 const MAX_TEXT_LENGTH = 150_000;
 const MIN_TEXT_LENGTH = 20;
@@ -47,6 +51,29 @@ function resolveFileFormat(file: Express.Multer.File): '.txt' | '.docx' | '.pdf'
   if (mime === 'application/msword') return '.doc';
 
   return null;
+}
+
+async function extractDocxWithZipFallback(buffer: Buffer): Promise<string> {
+  try {
+    const result = await mammoth.extractRawText({ buffer });
+    const text = (result.value ?? '').trim();
+    if (text) return text;
+  } catch {
+    // Lanjut ke fallback JSZip XML bila mammoth gagal pada gaya/XML khusus
+  }
+
+  const zip = await JSZip.loadAsync(buffer);
+  const docFile = zip.file('word/document.xml');
+  if (!docFile) {
+    throw new Error('Struktur file DOCX tidak valid.');
+  }
+  const xml = await docFile.async('string');
+  return xml
+    .replace(/<\/w:p>/g, '\n')
+    .replace(/<w:br[^>]*\/>/g, '\n')
+    .replace(/<w:tab[^>]*\/>/g, ' ')
+    .replace(/<[^>]+>/g, '')
+    .trim();
 }
 
 const upload = multer({
@@ -145,8 +172,7 @@ analyzeRouter.post('/extract', (req: Request, res: Response) => {
       if (format === '.txt') {
         extracted = req.file.buffer.toString('utf-8').replace(/^\uFEFF/, '');
       } else if (format === '.docx') {
-        const result = await mammoth.extractRawText({ buffer: req.file.buffer });
-        extracted = result.value ?? '';
+        extracted = await extractDocxWithZipFallback(req.file.buffer);
       } else if (format === '.pdf') {
         const result = await extractPdfText(new Uint8Array(req.file.buffer), {
           mergePages: true,
@@ -187,9 +213,12 @@ analyzeRouter.post('/extract', (req: Request, res: Response) => {
         text: cleaned,
         wordCount,
       });
-    } catch {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
       res.status(422).json({
-        error: 'Gagal membaca isi dokumen. Pastikan file tidak rusak atau terenkripsi kata sandi.',
+        error: /password/i.test(msg)
+          ? 'Dokumen PDF dilindungi kata sandi. Hapus proteksi kata sandi terlebih dahulu.'
+          : 'Gagal membaca isi dokumen. Pastikan file tidak rusak atau terenkripsi kata sandi.',
       });
     }
   });

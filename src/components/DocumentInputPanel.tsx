@@ -10,6 +10,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { extractDocumentText } from '../utils/extractDocument.ts';
 
 interface DocumentInputPanelProps {
   text: string;
@@ -22,13 +23,6 @@ interface DocumentInputPanelProps {
   onLoadSample: () => void;
   isAnalyzing: boolean;
 }
-
-const ACCEPTED_MIME_MAP: Record<string, 'txt' | 'docx' | 'pdf'> = {
-  'text/plain': 'txt',
-  'application/pdf': 'pdf',
-  'application/x-pdf': 'pdf',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
-};
 
 export function DocumentInputPanel({
   text,
@@ -65,98 +59,23 @@ export function DocumentInputPanel({
     }
   }
 
-  function detectExtension(file: File): string {
-    const nameExt = file.name.split('.').pop()?.toLowerCase() ?? '';
-    if (['txt', 'docx', 'pdf', 'doc'].includes(nameExt)) {
-      return nameExt;
-    }
-    return ACCEPTED_MIME_MAP[file.type.toLowerCase()] ?? '';
-  }
-
   async function processFile(file: File) {
     setUploadError(null);
     setUploadSuccess(null);
-
-    const ext = detectExtension(file);
-    if (ext === 'doc') {
-      setUploadError(
-        'Format .doc lama tidak didukung. Simpan ulang dokumen sebagai .docx, .pdf, atau .txt.'
-      );
-      return;
-    }
-
-    if (!['txt', 'docx', 'pdf'].includes(ext)) {
-      setUploadError('Format file tidak didukung. Unggah file .txt, .docx, atau .pdf.');
-      return;
-    }
-
-    if (file.size === 0) {
-      setUploadError('File yang dipilih kosong (0 byte).');
-      return;
-    }
-
-    if (file.size > 10 * 1024 * 1024) {
-      setUploadError('Ukuran file maksimal adalah 10 MB.');
-      return;
-    }
-
     setIsExtracting(true);
+
     try {
-      // Ekstraksi langsung di browser untuk file teks polos (.txt) agar instan & andal
-      if (ext === 'txt') {
-        const rawText = (await file.text())
-          .replace(/^\uFEFF/, '')
-          .replace(/\0/g, '')
-          .replace(/\r\n/g, '\n')
-          .trim()
-          .slice(0, 150_000);
-
-        if (!rawText) {
-          setUploadError('File .txt tidak memiliki teks yang dapat dibaca.');
-          return;
-        }
-
-        const extractedWords = rawText.split(/\s+/).filter(Boolean).length;
-        onFileExtracted(rawText, file.name);
-        setUploadSuccess(`Berhasil memuat ${extractedWords.toLocaleString('id-ID')} kata dari ${file.name}.`);
-        return;
-      }
-
-      const formData = new FormData();
-      formData.append('file', file, file.name);
-
-      const response = await fetch('/api/extract', {
-        method: 'POST',
-        body: formData,
-      });
-
-      const rawBody = await response.text();
-      let payload: { text?: string; fileName?: string; wordCount?: number; error?: string } = {};
-      try {
-        payload = JSON.parse(rawBody) as typeof payload;
-      } catch {
-        payload = {};
-      }
-
-      if (!response.ok || !payload.text) {
-        setUploadError(
-          payload.error ??
-            `Gagal mengekstrak teks dari dokumen (kode ${response.status}). Pastikan file .docx atau .pdf valid.`
-        );
-        return;
-      }
-
-      const extractedWords =
-        typeof payload.wordCount === 'number'
-          ? payload.wordCount
-          : payload.text.split(/\s+/).filter(Boolean).length;
-
-      onFileExtracted(payload.text, payload.fileName ?? file.name);
+      const extracted = await extractDocumentText(file);
+      onFileExtracted(extracted.text, extracted.fileName);
       setUploadSuccess(
-        `Berhasil memuat ${extractedWords.toLocaleString('id-ID')} kata dari ${payload.fileName ?? file.name}.`
+        `Berhasil memuat ${extracted.wordCount.toLocaleString('id-ID')} kata dari ${extracted.fileName}.`
       );
-    } catch {
-      setUploadError('Gagal memproses file dokumen. Silakan periksa berkas dan coba lagi.');
+    } catch (err) {
+      setUploadError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Gagal memproses file dokumen. Silakan periksa berkas dan coba lagi.'
+      );
     } finally {
       setIsExtracting(false);
       if (fileInputRef.current) {
