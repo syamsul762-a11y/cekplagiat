@@ -3,6 +3,8 @@ import { Moon, Sun } from 'lucide-react';
 import { AnalysisDashboard } from './components/AnalysisDashboard.tsx';
 import { DocumentInputPanel } from './components/DocumentInputPanel.tsx';
 import { SAMPLE_DOCUMENT_TEXT } from './data/sampleText.ts';
+import { runMockAnalysisEngine } from './engine/analysisEngine.ts';
+import { searchLiveReferenceCorpus } from './engine/liveCorpusSearch.ts';
 import type { AnalysisResult } from './types/analysis.ts';
 
 type ThemeMode = 'light' | 'dark';
@@ -44,10 +46,24 @@ export default function App() {
     }
   }, [theme]);
 
+  async function runBrowserFallbackAnalysis(
+    targetText: string,
+    mode: SensitivityMode
+  ): Promise<AnalysisResult> {
+    const liveDocs = await searchLiveReferenceCorpus(targetText);
+    return runMockAnalysisEngine(targetText, mode, undefined, liveDocs);
+  }
+
   async function runAnalysis(targetText: string, mode: SensitivityMode = sensitivity) {
     const trimmed = targetText.trim();
     if (trimmed.length < 20) {
       setError('Masukkan minimal 20 karakter (dan 5 kata) untuk memulai analisis.');
+      return;
+    }
+
+    const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
+    if (wordCount < 5) {
+      setError('Masukkan minimal 5 kata agar analisis linguistik dan plagiarisme dapat dijalankan.');
       return;
     }
 
@@ -69,17 +85,27 @@ export default function App() {
         payload = null;
       }
 
-      if (!response.ok || !payload || !Array.isArray(payload.sentences)) {
-        setError(
-          payload?.error ??
-            `Gagal menganalisis dokumen (status ${response.status}). Silakan coba lagi.`
-        );
+      if (response.ok && payload && Array.isArray(payload.sentences)) {
+        setResult(payload);
         return;
       }
 
-      setResult(payload);
+      // Hanya tampilkan error langsung bila input ditolak (400/422) dengan pesan valid dari server
+      if (response.status >= 400 && response.status < 500 && response.status !== 404 && payload?.error) {
+        setError(payload.error);
+        return;
+      }
+
+      // Bila endpoint /api/analyze mengembalikan 404 (mode static/preview) atau 5xx, jalankan engine isomorfik langsung di browser
+      const fallbackResult = await runBrowserFallbackAnalysis(trimmed, mode);
+      setResult(fallbackResult);
     } catch {
-      setError('Tidak dapat terhubung ke server analisis. Silakan coba lagi.');
+      try {
+        const fallbackResult = await runBrowserFallbackAnalysis(trimmed, mode);
+        setResult(fallbackResult);
+      } catch {
+        setError('Terjadi kesalahan saat menganalisis dokumen. Silakan coba lagi.');
+      }
     } finally {
       setIsAnalyzing(false);
     }
